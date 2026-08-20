@@ -1,0 +1,68 @@
+name: Build GuardianShield Installer
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore
+
+      - name: Build GuardianShield
+        run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Setup EXE
+        shell: pwsh
+        run: |
+          $iss = Get-ChildItem -Path . -Filter *.iss -Recurse | Select-Object -First 1
+
+          if (-not $iss) {
+            Write-Error "Inno Setup .iss file was not found."
+            exit 1
+          }
+
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" $iss.FullName
+
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Find installer
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -Path . -Filter *.exe -Recurse |
+            Where-Object { $_.Name -like "*Setup*.exe" } |
+            Select-Object -First 1
+
+          if (-not $installer) {
+            Write-Error "GuardianShield Setup EXE was not created."
+            exit 1
+          }
+
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          Copy-Item $installer.FullName "artifacts\GuardianShield-Setup.exe"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: GuardianShield-Setup
+          path: artifacts/GuardianShield-Setup.exe
+          if-no-files-found: error
